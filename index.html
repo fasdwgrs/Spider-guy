@@ -13,6 +13,19 @@
     <meta charset="utf-8" />
     <title>Spider Guy VR - Quest 3</title>
     <script src="https://connect.soundcloud.com/sdk/sdk-3.1.2.js"></script>
+    <!-- Restore modern Promise compatibility after legacy dependencies load. -->
+    <script>
+      if (typeof Promise.allSettled !== "function") {
+        Promise.allSettled = function (items) {
+          return Promise.all(Array.from(items, function (item) {
+            return Promise.resolve(item).then(
+              function (value) { return { status: "fulfilled", value: value }; },
+              function (reason) { return { status: "rejected", reason: reason }; }
+            );
+          }));
+        };
+      }
+    </script>
     <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
     <script src="hand.js"></script>
     <script src="tile.js"></script>
