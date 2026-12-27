@@ -1,6 +1,41 @@
 <!DOCTYPE html>
 <html>
   <head>
+    <script>
+      // Boot diagnostics: registered before any engine or game scripts.
+      (function () {
+        const boot = window.__vrBoot = { version: "3", errors: [], events: [] };
+        function record(list, message) {
+          message = String(message || "Unknown error").slice(0, 220);
+          if (!list.includes(message)) {
+            list.push(message);
+            if (list.length > 8) list.shift();
+          }
+        }
+        function nameOf(target) {
+          if (!target) return "";
+          const source = target.getAttribute && target.getAttribute("src");
+          return target.id || (source && source.split("/").pop()) || target.tagName || "";
+        }
+        window.addEventListener("error", function (event) {
+          if (event.message) {
+            record(boot.errors, event.message + (event.filename ? " [" + event.filename.split("/").pop() + ":" + event.lineno + "]" : ""));
+          } else if (event.target !== window) {
+            record(boot.errors, "Load failed: " + nameOf(event.target));
+          }
+        }, true);
+        window.addEventListener("unhandledrejection", function (event) {
+          record(boot.errors, "Rejected: " + (event.reason && event.reason.message || event.reason));
+        });
+        ["loaded", "renderstart", "timeout", "model-error", "sound-error"].forEach(function (type) {
+          document.addEventListener(type, function (event) {
+            const target = event.target;
+            if (type === "loaded" && !["A-SCENE", "A-ASSETS"].includes(target.tagName)) return;
+            record(type.includes("error") ? boot.errors : boot.events, type + ": " + nameOf(target));
+          }, true);
+        });
+      })();
+    </script>
     <!-- Global site tag (gtag.js) - Google Analytics -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=UA-155298280-1"></script>
     <script>
@@ -12,8 +47,8 @@
     </script>
     <meta charset="utf-8" />
     <title>Spider Guy VR - Quest 3</title>
-    <script src="https://connect.soundcloud.com/sdk/sdk-3.1.2.js"></script>
-    <!-- Restore modern Promise compatibility after legacy dependencies load. -->
+    <!-- Legacy radio disabled for scene-loading isolation. -->
+    <!-- Supply Promise.allSettled on browsers that lack it. -->
     <script>
       if (typeof Promise.allSettled !== "function") {
         Promise.allSettled = function (items) {
@@ -33,7 +68,6 @@
     <script src="player.js"></script>
     <script src="web.js"></script>
     <script src="gradient.js"></script>
-    <script src="radio.js"></script>
   </head>
 
   <body style="position: relative;">
@@ -49,7 +83,7 @@
         material="topColor: #87ceeb; bottomColor: #eafaff; shader: gradientshader; fog: false;"
       ></a-sky>
 
-      <a-assets>
+      <a-assets timeout="10000">
         <img
           id="style1-building1-texture"
           src="https://cdn.jsdelivr.net/gh/talkol/spiderman@cde3caa9f33d910d8853c7d1b3de7f30a87f9aea/assets/s1b1.jpg"
@@ -170,9 +204,7 @@
       <a-entity id="web-right" web="" position="0 0 0"></a-entity>
       <a-entity id="web-left" web="" position="0 0 0"></a-entity>
 
-      <a-entity
-        radio="tracks: 516082875, 495963048, 564400320, 520701015, 503039229, 283366526, 27657719, 4476253; weights: 50, 50, 50, 50, 50, 50, 30, 20;"
-      ></a-entity>
+      <!-- Background radio disabled during compatibility testing. -->
     </a-scene>
 
     <div
@@ -216,6 +248,7 @@
         TAP ANYWHERE TO ENTER VR
       </div>
       <div id="vr-gate-status" style="font-size:18px; margin-top:18px; max-width:80%;"></div>
+      <div id="vr-boot-diagnostics" style="font-size:14px; line-height:1.5; white-space:pre-wrap; overflow:auto; max-width:90%; max-height:40vh; margin:14px; padding:12px; border-radius:8px; text-align:left; background:rgba(0,0,0,.45);">Build 3 — checking scene...</div>
     </div>
 
     <script>
@@ -224,6 +257,31 @@
   const status = document.getElementById("vr-gate-status");
   const scene = document.querySelector("a-scene");
   let starting = false;
+  const diagnostic = document.getElementById("vr-boot-diagnostics");
+  const boot = window.__vrBoot;
+  function showBoot() {
+    const assets = document.querySelector("a-assets");
+    const pending = assets ? Array.from(assets.querySelectorAll("img, audio, a-asset-item")).filter(function (el) {
+      if (el.tagName === "IMG") return !el.complete || !el.naturalWidth;
+      if (el.tagName === "AUDIO") return el.readyState < 2;
+      return !el.hasLoaded;
+    }).map(function (el) { return el.id || el.tagName; }) : [];
+    const lines = [
+      "Build 3 | A-Frame " + (window.AFRAME ? AFRAME.version : "NOT LOADED"),
+      "Promise.allSettled: " + typeof Promise.allSettled,
+      "Scene: " + (scene && scene.hasLoaded ? "READY" : "LOADING") +
+        " | Assets: " + (assets && assets.hasLoaded ? "READY" : "LOADING"),
+      "Pending: " + (pending.length ? pending.join(", ") : "none"),
+      "Events: " + (boot.events.join("; ") || "none"),
+      "Errors: " + (boot.errors.join("\n") || "none")
+    ];
+    diagnostic.textContent = lines.join("\n");
+  }
+  showBoot();
+  setInterval(function () {
+    if (gate.style.display !== "none") showBoot();
+  }, 1500);
+
 
   function reset(message) {
     starting = false;
@@ -244,7 +302,8 @@
       }
 
       if (!scene || !scene.hasLoaded) {
-        reset("The VR scene is still loading. Tap again in a moment.");
+        reset("Scene startup has not finished. Please check the diagnostic details below.");
+        showBoot();
         return;
       }
 
