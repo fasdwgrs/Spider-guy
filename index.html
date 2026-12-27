@@ -4,7 +4,7 @@
     <script>
       // Boot diagnostics: registered before any engine or game scripts.
       (function () {
-        const boot = window.__vrBoot = { version: "3", errors: [], events: [] };
+        const boot = window.__vrBoot = { version: "4", profileStatus: "not started", controllers: {}, errors: [], events: [] };
         function record(list, message) {
           message = String(message || "Unknown error").slice(0, 220);
           if (!list.includes(message)) {
@@ -61,7 +61,46 @@
         };
       }
     </script>
-    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <!-- Quest controller compatibility adapter. Keep the original engine and input mapping. -->
+    <script>
+      (function () {
+        const boot = window.__vrBoot;
+        try {
+          const proto = window.XRInputSource && window.XRInputSource.prototype;
+          const descriptor = proto && Object.getOwnPropertyDescriptor(proto, "profiles");
+          if (!descriptor || !descriptor.get || !descriptor.configurable) {
+            boot.profileStatus = "Profile adapter unavailable";
+            return;
+          }
+          const cache = new WeakMap();
+          Object.defineProperty(proto, "profiles", {
+            ...descriptor,
+            get: function () {
+              const profiles = descriptor.get.call(this);
+              if (this.targetRayMode !== "tracked-pointer" || this.hand ||
+                  !["left", "right"].includes(this.handedness)) return profiles;
+              const key = profiles.join(", ");
+              const saved = cache.get(this);
+              if (saved && saved.key === key) return saved.result;
+              const legacyFirst = profiles.length && profiles[0].startsWith("oculus-touch");
+              const compatible = profiles.some(function (p) {
+                return p.startsWith("meta-quest-touch") || p.startsWith("oculus-touch");
+              });
+              const result = !legacyFirst && compatible
+                ? Object.freeze(["oculus-touch", ...profiles.filter(p => p !== "oculus-touch")])
+                : profiles;
+              boot.controllers[this.handedness] = key + (result !== profiles ? " (adapted)" : "");
+              cache.set(this, { key: key, result: result });
+              return result;
+            }
+          });
+          boot.profileStatus = "Ready";
+        } catch (error) {
+          boot.profileStatus = "Adapter failed: " + error.message;
+        }
+      })();
+    </script>
+    <script src="https://aframe.io/releases/1.0.3/aframe.min.js"></script>
     <script src="hand.js"></script>
     <script src="tile.js"></script>
     <script src="map.js"></script>
@@ -248,7 +287,7 @@
         TAP ANYWHERE TO ENTER VR
       </div>
       <div id="vr-gate-status" style="font-size:18px; margin-top:18px; max-width:80%;"></div>
-      <div id="vr-boot-diagnostics" style="font-size:14px; line-height:1.5; white-space:pre-wrap; overflow:auto; max-width:90%; max-height:40vh; margin:14px; padding:12px; border-radius:8px; text-align:left; background:rgba(0,0,0,.45);">Build 3 — checking scene...</div>
+      <div id="vr-boot-diagnostics" style="font-size:14px; line-height:1.5; white-space:pre-wrap; overflow:auto; max-width:90%; max-height:40vh; margin:14px; padding:12px; border-radius:8px; text-align:left; background:rgba(0,0,0,.45);">Build 4 — checking scene...</div>
     </div>
 
     <script>
@@ -266,12 +305,16 @@
       if (el.tagName === "AUDIO") return el.readyState < 2;
       return !el.hasLoaded;
     }).map(function (el) { return el.id || el.tagName; }) : [];
+    const unready = scene ? Array.from(scene.children).filter(el => el.isNode && !el.hasLoaded).map(el => el.id || el.getAttributeNames().filter(name => ["player","web","map","light","camera"].includes(name)).join(",") || el.tagName) : [];
     const lines = [
-      "Build 3 | A-Frame " + (window.AFRAME ? AFRAME.version : "NOT LOADED"),
+      "Build 4 | A-Frame " + (window.AFRAME ? AFRAME.version : "NOT LOADED"),
       "Promise.allSettled: " + typeof Promise.allSettled,
       "Scene: " + (scene && scene.hasLoaded ? "READY" : "LOADING") +
         " | Assets: " + (assets && assets.hasLoaded ? "READY" : "LOADING"),
       "Pending: " + (pending.length ? pending.join(", ") : "none"),
+      "Waiting nodes: " + (unready.join(", ") || "none"),
+      "Controller adapter: " + boot.profileStatus,
+      "Controllers: " + (Object.entries(boot.controllers).map(([hand, profile]) => hand + ": " + profile).join("; ") || "not in VR yet"),
       "Events: " + (boot.events.join("; ") || "none"),
       "Errors: " + (boot.errors.join("\n") || "none")
     ];
